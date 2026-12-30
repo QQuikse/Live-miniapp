@@ -2,14 +2,198 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Для тебя ❤️</title>
-  <link rel="stylesheet" href="style.css">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100dvh; overflow: hidden;
+      background: radial-gradient(circle at 50% 45%, #1a0512 0%, #090208 55%, #000000 100%);
+      color: #fff; font-family: 'Courier New', monospace;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      touch-action: none; user-select: none;
+    }
+    canvas {
+      display: block; width: 100%; height: 82dvh;
+    }
+    #caption {
+      height: 18dvh;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      text-align: center; padding: 0 16px;
+    }
+    #title {
+      font-size: 16px; letter-spacing: 2px; text-transform: uppercase;
+      color: #ff77a9;
+      text-shadow: 0 0 12px rgba(255, 80, 140, .8);
+    }
+    #sub {
+      margin-top: 8px; font-size: 13px; color: #ffc1d9; opacity: .85;
+    }
+  </style>
 </head>
 <body>
-  <canvas id="heartCanvas"></canvas>
-  <div id="message">...и ещё раз: я тебя люблю</div>
-  <script src="app.js"></script>
+  <canvas id="c"></canvas>
+  <div id="caption">
+    <div id="title">Я люблю тебя ❤️</div>
+    <div id="sub">нажми на сердечко ✨</div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) { tg.ready(); tg.expand(); }
+
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    let W, H, DPR;
+
+    function resize() {
+      DPR = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight * 0.82;
+      canvas.width = W * DPR;
+      canvas.height = H * DPR;
+      canvas.style.width = W + 'px';
+      canvas.style.height = H + 'px';
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // --- Генерация 3D-облака точек внутри/на поверхности сердца ---
+    const heartPoints = [];
+    const samples = 6500;
+    for (let i = 0; i < samples; i++) {
+      const x = (Math.random() * 2 - 1) * 1.25;
+      const y = (Math.random() * 2 - 1) * 1.25;
+      const z = (Math.random() * 2 - 1) * 1.45;
+      const a = x*x + (9/4)*y*y + z*z - 1;
+      const f = a*a*a - x*x*z*z*z - (9/80)*y*y*z*z*z;
+      // Оставляем точки в тонком слое поверхности + немного внутри
+      if (f <= 0.02 && f >= -0.22) {
+        heartPoints.push({ x, y, z });
+      }
+    }
+
+    const chars = " .:-=+*#%@";
+    const sparkles = Array.from({ length: 28 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      s: 0.5 + Math.random() * 1.5,
+      ch: ['✦', '✧', '·', '♥', '+'][Math.floor(Math.random() * 5)],
+      speed: 0.2 + Math.random() * 0.5
+    }));
+
+    let angle = 0;
+    let pulseBoost = 0;
+    let last = performance.now();
+
+    function triggerPulse() {
+      pulseBoost = 1;
+      if (tg?.HapticFeedback) {
+        tg.HapticFeedback.impactOccurred('medium');
+      }
+      const title = document.getElementById('title');
+      title.textContent = 'Ты — моё сердце ❤️';
+    }
+
+    canvas.addEventListener('click', triggerPulse);
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); triggerPulse(); }, { passive: false });
+
+    function render(now) {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+
+      angle += dt * 0.9;
+      pulseBoost *= 0.94;
+
+      const beat = 1 + Math.sin(now * 0.0055) * 0.055 + Math.sin(now * 0.011) * 0.025 + pulseBoost * 0.12;
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Фоновое мягкое свечение
+      const glow = ctx.createRadialGradient(W/2, H/2, 10, W/2, H/2, Math.min(W, H)*0.55);
+      glow.addColorStop(0, `rgba(255, 45, 110, ${0.16 + pulseBoost * 0.1})`);
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
+
+      // Искры вокруг
+      ctx.font = '14px serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const sp of sparkles) {
+        sp.y -= dt * 0.04 * sp.speed;
+        if (sp.y < 0) sp.y = 1;
+        ctx.fillStyle = `rgba(255, 180, 210, ${0.25 + 0.35 * Math.sin(now * 0.003 + sp.x * 20)})`;
+        ctx.fillText(sp.ch, sp.x * W, sp.y * H);
+      }
+
+      // Подготовка сетки символов
+      const fontSize = Math.max(10, Math.min(14, Math.floor(W / 42)));
+      const cols = Math.ceil(W / (fontSize * 0.78));
+      const rows = Math.ceil(H / (fontSize * 1.05));
+      const buffer = new Array(cols * rows).fill(' ');
+      const zbuf = new Float32Array(cols * rows).fill(-999);
+
+      const cx = cols / 2;
+      const cy = rows / 2 + 1;
+      const scale = Math.min(cols * 0.29, rows * 0.31) * beat;
+
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+
+      for (let i = 0; i < heartPoints.length; i++) {
+        const p = heartPoints[i];
+        // Вращение вокруг вертикальной оси Z
+        const rx = p.x * cosA - p.y * sinA;
+        const ry = p.x * sinA + p.y * cosA;
+        const rz = p.z;
+
+        // Экранные координаты
+        const col = Math.round(cx + rx * scale);
+        const row = Math.round(cy - (rz - 0.1) * scale);
+
+        if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+
+        // Глубина: чем ближе к камере (ry меньше — перед), тем ярче
+        const depth = -ry;
+        const idx = row * cols + col;
+
+        if (depth > zbuf[idx]) {
+          zbuf[idx] = depth;
+          const shadeNorm = Math.max(0, Math.min(1, (depth + 1.1) / 2.2));
+          // Небольшое дополнительное освещение сверху
+          const light = shadeNorm * 0.8 + (rz + 1) * 0.12;
+          const ci = Math.max(0, Math.min(chars.length - 1, Math.floor(light * chars.length)));
+          buffer[idx] = chars[ci];
+        }
+      }
+
+      // Отрисовка строк
+      ctx.font = `bold ${fontSize}px "Courier New", monospace`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+
+      for (let r = 0; r < rows; r++) {
+        let line = '';
+        for (let c = 0; c < cols; c++) line += buffer[r * cols + c];
+        if (!line.trim()) continue;
+
+        const hue = (335 + Math.sin(r * 0.2 + now * 0.001) * 12) % 360;
+        ctx.fillStyle = `hsl(${hue}, 100%, ${62 + pulseBoost * 15}%)`;
+        ctx.shadowColor = '#ff2e75';
+        ctx.shadowBlur = 6 + pulseBoost * 8;
+        ctx.fillText(line, r % 2 ? 2 : 0, r * fontSize * 1.05);
+      }
+
+      ctx.shadowBlur = 0;
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
 </body>
 </html>
